@@ -1,158 +1,55 @@
-name: Build CoreLink APK
+name: Build Android APK
 
 on:
   push:
-    branches:
-      - main
+    branches: [ "main", "master" ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Unzip CoreLink
-        run: |
-          mkdir -p app_src
-          ZIP_FILE=$(find . -maxdepth 3 -name "CoreLink.zip" | head -n 1)
-          if [ -n "$ZIP_FILE" ]; then
-            echo "[OK] Found $ZIP_FILE"
-            unzip -q "$ZIP_FILE" -d app_src || echo "[ERROR] Unzip failed - continuing"
-          else
-            echo "[ERROR] CoreLink.zip not found in repository - continuing"
-          fi
-
-      - uses: subosito/flutter-action@v2
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
-          channel: 'stable'
+          distribution: temurin
+          java-version: "17"
 
-      - name: Fix, analyze, and build APK with full reporting
+      - name: Setup Gradle
+        uses: gradle/gradle-build-action@v3
+
+      - name: Detect project root and build debug APK
+        id: build_apk
+        shell: bash
         run: |
-          set +e
-          PROJECT_DIR=$(find app_src -name "pubspec.yaml" -exec dirname {} \; 2>/dev/null | head -n 1)
-          echo "Project directory: ${PROJECT_DIR:-NOT_FOUND}"
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "[ERROR] pubspec.yaml not found - continuing"
-            echo "FINAL RESULT: ERRORS FOUND (THE REST OF THE STEPS COMPLETED)"
-            exit 0
-          fi
-          cd "$PROJECT_DIR"
-          REPORT="/tmp/corelink_error_markers.log"
-          : > "$REPORT"
-          rm -rf /tmp/corelink_backup
-          mkdir -p /tmp/corelink_backup/lib /tmp/corelink_backup/kotlin
-          cp -r lib/* /tmp/corelink_backup/lib/ 2>/dev/null || echo "[ERROR] lib backup warning - continuing" >> "$REPORT"
-          cp -r android/app/src/main/kotlin/* /tmp/corelink_backup/kotlin/ 2>/dev/null || true
-          echo "[OK] Backed up lib and kotlin files"
-          flutter create --platforms=android . >/tmp/create.log 2>&1
-          if [ $? -eq 0 ]; then
-            echo "[OK] Regenerated Android v2 files"
+          if [ -f "./gradlew" ]; then
+            PROJECT_DIR="."
+          elif [ -f "./KlickCast_Project/gradlew" ]; then
+            PROJECT_DIR="./KlickCast_Project"
           else
-            echo "[ERROR] flutter create failed - continuing"
-            echo "[ERROR] android/ | flutter create failed" >> "$REPORT"
+            PROJECT_DIR="."
+            gradle wrapper --gradle-version 8.7 --no-daemon
           fi
-          mkdir -p lib android/app/src/main/kotlin
-          cp -r /tmp/corelink_backup/lib/* lib/ 2>/dev/null || echo "[ERROR] lib restore warning - continuing" >> "$REPORT"
-          cp -rn /tmp/corelink_backup/kotlin/* android/app/src/main/kotlin/ 2>/dev/null || true
-          echo "[OK] Restored lib and kotlin files"
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ]; then
-            PKG_NAME=$(grep -oE 'package="[^"]+"' "$MANIFEST" 2>/dev/null | head -n 1 | sed -E 's/package="([^"]+)"/\1/')
-            sed -i -E 's/[[:space:]]*package="[^"]*"//g' "$MANIFEST" 2>/dev/null || echo "[ERROR] $MANIFEST | remove package failed - continuing" >> "$REPORT"
-            sed -i -E 's/[[:space:]]*android:roundIcon="[^"]*"//g' "$MANIFEST" 2>/dev/null || echo "[ERROR] $MANIFEST | remove roundIcon failed - continuing" >> "$REPORT"
-            if ! grep -q 'flutterEmbedding' "$MANIFEST" 2>/dev/null; then
-              sed -i 's|</application>|        <meta-data android:name="flutterEmbedding" android:value="2" />\n    </application>|' "$MANIFEST" 2>/dev/null || echo "[ERROR] $MANIFEST | add flutterEmbedding failed - continuing" >> "$REPORT"
-            fi
-            if [ -n "$PKG_NAME" ]; then
-              for gradle_file in android/app/build.gradle android/app/build.gradle.kts; do
-                if [ -f "$gradle_file" ]; then
-                  sed -i -E "s/namespace[[:space:]]*=[[:space:]]*\"[^\"]+\"/namespace = \"$PKG_NAME\"/g; s/namespace[[:space:]]+'[^']+'/namespace '$PKG_NAME'/g" "$gradle_file" 2>/dev/null || echo "[ERROR] $gradle_file | namespace failed - continuing" >> "$REPORT"
-                fi
-              done
-            fi
-            echo "[OK] Updated AndroidManifest.xml and Gradle namespace"
-          else
-            echo "[ERROR] AndroidManifest.xml missing - continuing"
-            echo "[ERROR] android/app/src/main/AndroidManifest.xml | Missing file" >> "$REPORT"
-          fi
-          python3 -c '
-          from pathlib import Path
-          import re
-          for p in Path("lib").rglob("*.dart"):
-              s = p.read_text(encoding="utf-8", errors="ignore")
-              s = s.replace("Icons.settings_input_mouse", "Icons.mouse")
-              lines = s.splitlines(keepends=True)
-              out = []
-              for idx, line in enumerate(lines):
-                  if re.search(r"\bonTap\s*:", line):
-                      ctx = "".join(lines[max(0, idx - 12):min(len(lines), idx + 4)])
-                      if not re.search(r"\b(ListTile|GestureDetector|InkWell)\b", ctx):
-                          line = re.sub(r"\bonTap(\s*:)", r"onPressed\1", line)
-                  out.append(line)
-              p.write_text("".join(out), encoding="utf-8")
-          ' >/tmp/dart_fix.log 2>&1
-          if [ $? -eq 0 ]; then
-            echo "[OK] Verified Dart icons and button/widget handlers"
-          else
-            echo "[ERROR] Dart fix failed - continuing"
-            echo "[ERROR] lib/ | $(cat /tmp/dart_fix.log | tr '\n' ' ')" >> "$REPORT"
-          fi
-          mkdir -p test
-          printf "import 'package:flutter_test/flutter_test.dart';\n\nvoid main() {\n  testWidgets('Smoke test', (WidgetTester tester) async {\n    expect(true, isTrue);\n  });\n}\n" > test/widget_test.dart || echo "[ERROR] test/widget_test.dart | update failed - continuing" >> "$REPORT"
-          echo "[OK] Sanitized test/widget_test.dart"
-          flutter pub get >/tmp/pubget.log 2>&1
-          if [ $? -eq 0 ]; then
-            echo "[OK] flutter pub get succeeded"
-          else
-            echo "[ERROR] flutter pub get failed - continuing"
-            echo "[ERROR] pubspec.yaml | flutter pub get failed" >> "$REPORT"
-          fi
-          flutter analyze --no-pub >/tmp/analyze.log 2>&1
-          ANALYZE_EXIT=$?
-          while IFS= read -r line; do
-            case "$line" in
-              *"error •"*)
-                echo "[ERROR] $line - continuing"
-                echo "[ERROR] $line" >> "$REPORT"
-                ;;
-              *)
-                echo "$line"
-                ;;
-            esac
-          done < /tmp/analyze.log
-          BUILD_OUT="/tmp/flutter_build.log"
-          flutter build apk --release >"$BUILD_OUT" 2>&1
-          BUILD_EXIT=$?
-          while IFS= read -r line; do
-            if echo "$line" | grep -qE "(Error:|error:|FAILURE:|Exception:|AAPT:|Execution failed for task)"; then
-              echo "[ERROR] $line - continuing"
-              echo "[ERROR] $line" >> "$REPORT"
-            else
-              echo "$line"
-            fi
-          done < "$BUILD_OUT"
-          echo ""
-          echo "=========================================================="
-          if [ -s "$REPORT" ] || [ "$ANALYZE_EXIT" -ne 0 ] || [ "$BUILD_EXIT" -ne 0 ]; then
-            echo "FINAL RESULT: ERRORS FOUND (MARKED WITH [ERROR]), AND THE REST OF THE STEPS COMPLETED"
-            echo "=========================================================="
-            echo "MARKED ERRORS & LOCATIONS:"
-            if [ -s "$REPORT" ]; then
-              cat "$REPORT"
-            else
-              echo "[ERROR] Check marked lines above."
-            fi
-          else
-            echo "FINAL RESULT: ALL STEPS SUCCEEDED WITH ZERO ERRORS"
-          fi
-          echo "=========================================================="
-          exit 0
 
-      - name: Upload APK
-        if: always()
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          cd "$PROJECT_DIR"
+          chmod +x ./gradlew || true
+
+          if [ -f "./gradlew" ]; then
+            ./gradlew assembleDebug --stacktrace --no-daemon
+          else
+            gradle assembleDebug --stacktrace --no-daemon
+          fi
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CoreLink-APK
-          path: app_src/**/build/app/outputs/flutter-apk/*.apk
- 
+          name: KlickCast-debug-apk
+          path: |
+            **/app/build/outputs/apk/debug/*.apk
+            !**/build/intermediates/**
+          if-no-files-found: error
