@@ -22,11 +22,24 @@ jobs:
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v3
 
-      - name: Unzip project if needed and build debug APK
+      - name: Unzip project, install SDK components, and build debug APK
         shell: bash
         run: |
-          if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          SDKMANAGER=""
+          for candidate in \
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "$ANDROID_HOME/cmdline-tools/bin/sdkmanager" \
+            "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$ANDROID_SDK_ROOT/cmdline-tools/bin/sdkmanager"; do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "platform-tools" "platforms;android-34" "platforms;android-35" "build-tools;34.0.0" >/dev/null 2>&1 || true
           fi
 
           if [ -f "./KlickCast.zip" ]; then
@@ -44,19 +57,31 @@ jobs:
           done
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "No Gradle project found. Listing files:"
-            find . -maxdepth 4 -not -path "./.git/*"
+            echo "No Gradle project found."
             exit 1
           fi
 
           echo "Using project directory: $PROJECT_DIR"
           cd "$PROJECT_DIR"
 
+          BUILD_LOG="/tmp/gradle_build.log"
+          set +e
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --stacktrace --no-daemon
+            ./gradlew assembleDebug --no-daemon >"$BUILD_LOG" 2>&1
+            EXIT_CODE=$?
           else
-            gradle assembleDebug --stacktrace --no-daemon
+            gradle assembleDebug --no-daemon >"$BUILD_LOG" 2>&1
+            EXIT_CODE=$?
+          fi
+          set -e
+
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "=== ROOT CAUSE SUMMARY ==="
+            grep -nE "FAILURE:|What went wrong:|Execution failed for task|A problem occurred|Could not|Unresolved reference|error:|e: " "$BUILD_LOG" | head -n 40 || true
+            echo "=== LAST 60 LINES OF LOG ==="
+            tail -n 60 "$BUILD_LOG"
+            exit "$EXIT_CODE"
           fi
 
       - name: Upload APK artifact
