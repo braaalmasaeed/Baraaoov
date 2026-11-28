@@ -19,15 +19,16 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v3
 
       - name: Find project directory and build debug APK
         shell: bash
         run: |
+          if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+
           PROJECT_DIR=""
           for f in settings.gradle settings.gradle.kts build.gradle build.gradle.kts; do
             FOUND_FILE=$(find . -maxdepth 3 -name "$f" -not -path "./.git/*" | head -n 1)
@@ -61,4 +62,3 @@ jobs:
             **/app/build/outputs/apk/debug/*.apk
             !**/build/intermediates/**
           if-no-files-found: error
- 
