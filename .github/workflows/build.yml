@@ -79,36 +79,17 @@ jobs:
           python3 -c '
           from pathlib import Path
           import re
-          btns = {"ElevatedButton", "IconButton", "TextButton", "OutlinedButton"}
-          pat = re.compile(r"\b(ElevatedButton|IconButton|TextButton|OutlinedButton|ListTile|GestureDetector|InkWell)(?:\.[A-Za-z0-9_]+)?\s*\(")
           for p in Path("lib").rglob("*.dart"):
               s = p.read_text(encoding="utf-8", errors="ignore")
               s = s.replace("Icons.settings_input_mouse", "Icons.mouse")
-              out, i = [], 0
-              while i < len(s):
-                  m = pat.search(s, i)
-                  if not m:
-                      out.append(s[i:])
-                      break
-                  out.append(s[i:m.start()])
-                  w = m.group(1)
-                  j, d = m.end() - 1, 0
-                  while j < len(s):
-                      if s[j] == "(":
-                          d += 1
-                      elif s[j] == ")":
-                          d -= 1
-                          if d == 0:
-                              j += 1
-                              break
-                      j += 1
-                  blk = s[m.start():j]
-                  if w in btns:
-                      blk = re.sub(r"\bonTap(\s*:)", r"onPressed\1", blk)
-                  else:
-                      blk = re.sub(r"\bonPressed(\s*:)", r"onTap\1", blk)
-                  out.append(blk)
-                  i = j
+              lines = s.splitlines(keepends=True)
+              out = []
+              for idx, line in enumerate(lines):
+                  if re.search(r"\bonTap\s*:", line):
+                      ctx = "".join(lines[max(0, idx - 12):min(len(lines), idx + 4)])
+                      if not re.search(r"\b(ListTile|GestureDetector|InkWell)\b", ctx):
+                          line = re.sub(r"\bonTap(\s*:)", r"onPressed\1", line)
+                  out.append(line)
               p.write_text("".join(out), encoding="utf-8")
           ' >/tmp/dart_fix.log 2>&1
           if [ $? -eq 0 ]; then
