@@ -22,16 +22,21 @@ jobs:
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v3
 
-      - name: Find project directory and build debug APK
+      - name: Unzip project if needed and build debug APK
         shell: bash
         run: |
           if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
 
+          if [ -f "./KlickCast.zip" ]; then
+            echo "Extracting KlickCast.zip..."
+            unzip -q -o ./KlickCast.zip -d ./extracted_project
+          fi
+
           PROJECT_DIR=""
           for f in settings.gradle settings.gradle.kts build.gradle build.gradle.kts; do
-            FOUND_FILE=$(find . -maxdepth 3 -name "$f" -not -path "./.git/*" | head -n 1)
+            FOUND_FILE=$(find . -maxdepth 4 -name "$f" -not -path "./.git/*" | head -n 1)
             if [ -n "$FOUND_FILE" ]; then
               PROJECT_DIR=$(dirname "$FOUND_FILE")
               break
@@ -39,8 +44,8 @@ jobs:
           done
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "No Gradle project found in repository. Listing files:"
-            find . -maxdepth 3 -not -path "./.git/*"
+            echo "No Gradle project found. Listing files:"
+            find . -maxdepth 4 -not -path "./.git/*"
             exit 1
           fi
 
@@ -62,3 +67,4 @@ jobs:
             **/app/build/outputs/apk/debug/*.apk
             !**/build/intermediates/**
           if-no-files-found: error
+ 
