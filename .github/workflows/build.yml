@@ -61,6 +61,10 @@ jobs:
           echo "Using project directory: $PROJECT_DIR"
           cd "$PROJECT_DIR"
 
+          if [ -n "${ANDROID_HOME:-}" ] && [ ! -f "./local.properties" ]; then
+            echo "sdk.dir=$ANDROID_HOME" > ./local.properties
+          fi
+
           python3 - <<'PY'
           import glob, re
 
@@ -80,19 +84,19 @@ jobs:
           set +e
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --stacktrace --no-daemon >"$BUILD_LOG" 2>&1
+            ./gradlew assembleDebug --no-daemon >"$BUILD_LOG" 2>&1
             EXIT_CODE=$?
           else
-            gradle assembleDebug --stacktrace --no-daemon >"$BUILD_LOG" 2>&1
+            gradle assembleDebug --no-daemon >"$BUILD_LOG" 2>&1
             EXIT_CODE=$?
           fi
           set -e
 
           if [ "$EXIT_CODE" -ne 0 ]; then
-            echo "=== ROOT CAUSE SUMMARY ==="
-            grep -nE "FAILURE:|What went wrong:|Execution failed for task|A problem occurred|Could not|Unresolved reference|error:|e: |Caused by:" "$BUILD_LOG" | head -n 50 || true
-            echo "=== LAST 50 LINES OF LOG ==="
-            tail -n 50 "$BUILD_LOG"
+            echo "=== WHAT WENT WRONG ==="
+            awk '/\* What went wrong:/{flag=1; print; next} flag && /^(\* Try:|> Run with|BUILD FAILED)/{exit} flag{print}' "$BUILD_LOG" | head -n 45
+            echo "=== KEY ERROR LINES (WITHOUT STACKTRACE) ==="
+            grep -vE '^[[:space:]]+at ' "$BUILD_LOG" | grep -E 'FAILURE:|What went wrong:|Execution failed|A problem occurred|Could not|Unresolved|error:|e:|Caused by:|Plugin|Dependency|version|sdk|SDK' | head -n 45 || true
             exit "$EXIT_CODE"
           fi
 
