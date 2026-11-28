@@ -19,10 +19,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Gradle
-        uses: gradle/gradle-build-action@v3
-
-      - name: Unzip project, install SDK components, and build debug APK
+      - name: Extract project and build debug APK
         shell: bash
         run: |
           SDKMANAGER=""
@@ -64,23 +61,38 @@ jobs:
           echo "Using project directory: $PROJECT_DIR"
           cd "$PROJECT_DIR"
 
+          python3 - <<'PY'
+          import glob, re
+
+          for path in glob.glob("**/*.gradle*", recursive=True):
+              if "/build/" in path or path.startswith("build/"):
+                  continue
+              with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                  src = f.read()
+              new_src = re.sub(r'\bmodule\(\s*([\'"])([^\'"]+)\1\s*\)', r'\1\2\1', src)
+              if new_src != src:
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.write(new_src)
+                  print("Normalized module() in:", path)
+          PY
+
           BUILD_LOG="/tmp/gradle_build.log"
           set +e
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon >"$BUILD_LOG" 2>&1
+            ./gradlew assembleDebug --stacktrace --no-daemon >"$BUILD_LOG" 2>&1
             EXIT_CODE=$?
           else
-            gradle assembleDebug --no-daemon >"$BUILD_LOG" 2>&1
+            gradle assembleDebug --stacktrace --no-daemon >"$BUILD_LOG" 2>&1
             EXIT_CODE=$?
           fi
           set -e
 
           if [ "$EXIT_CODE" -ne 0 ]; then
             echo "=== ROOT CAUSE SUMMARY ==="
-            grep -nE "FAILURE:|What went wrong:|Execution failed for task|A problem occurred|Could not|Unresolved reference|error:|e: " "$BUILD_LOG" | head -n 40 || true
-            echo "=== LAST 60 LINES OF LOG ==="
-            tail -n 60 "$BUILD_LOG"
+            grep -nE "FAILURE:|What went wrong:|Execution failed for task|A problem occurred|Could not|Unresolved reference|error:|e: |Caused by:" "$BUILD_LOG" | head -n 50 || true
+            echo "=== LAST 50 LINES OF LOG ==="
+            tail -n 50 "$BUILD_LOG"
             exit "$EXIT_CODE"
           fi
 
